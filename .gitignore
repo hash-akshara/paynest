@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+data/ops.db
+data/index/
+.pytest_cache/
+*.json.key
+service-account*.json
