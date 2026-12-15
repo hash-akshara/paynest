@@ -9,8 +9,6 @@
 """
 from __future__ import annotations
 
-import threading
-
 from app.agents import policy as policy_agent
 from app.agents import resolver, reviewer, router
 from app.agents import transaction as txn_agent
@@ -18,22 +16,18 @@ from app.config import settings
 from app.db import core_db, dumps, init_ops_db, ops_db
 from app.guardrails import IDK_REPLY, escalation_check, redact
 from app.llm import get_llm
-from app.policy_rules import decide
-from app.rag.registry import load_registry
 from app.schemas import MONEY_OUT, ResolverOutput
 from app.tracing import Trace
 
 _merchants: list[str] | None = None
-_merchants_lock = threading.Lock()
 
 
 def merchants() -> list[str]:
     global _merchants
-    with _merchants_lock:
-        if _merchants is None:
-            with core_db() as con:
-                _merchants = [r[0] for r in con.execute("SELECT DISTINCT merchant FROM transactions ORDER BY 1")]
-        return _merchants
+    if _merchants is None:
+        with core_db() as con:
+            _merchants = [r[0] for r in con.execute("SELECT DISTINCT merchant FROM transactions ORDER BY 1")]
+    return _merchants
 
 
 def handle_ticket(ticket_id: str, user_id: str, text: str, *, enable_reviewer: bool | None = None,
@@ -102,18 +96,14 @@ def handle_ticket(ticket_id: str, user_id: str, text: str, *, enable_reviewer: b
                     draft = resolver.run(s, text, category, txn, pol, feedback=review.issues,
                                          fault_rate=resolver_fault_rate)
 
-    reg = load_registry()
-    policy_id = draft.cited_policy_id if draft.cited_policy_id in reg else pol["policy_id"]
+    policy_id = draft.cited_policy_id if draft.decision != "ESCALATE" or pol["policy_id"] else None
     if pol["policy_id"] is None and not access_denied:
         policy_id = None
-    computed = decide(policy_id, txn["transactions"]) if policy_id else None
-    comp_inr = float(computed["details"].get("compensation_inr") or 0.0) if computed else 0.0
     with trace.span("escalation") as s:
         reasons, team = escalation_check(
             decision=draft.decision, amount=draft.amount_inr, confidence=draft.confidence,
             router_conf=route.confidence, policy_id=policy_id, reviewer_ok=reviewer_ok,
-            access_denied=access_denied, injection=route.prompt_injection_suspected,
-            compensation_inr=comp_inr)
+            access_denied=access_denied, injection=route.prompt_injection_suspected)
         escalated = bool(reasons)
         if escalated and draft.decision not in ("ESCALATE", "DATA_ACCESS_DENIED") and policy_id:
             customer_reply = ("Hi, thanks for reaching out. We've checked your transaction and prepared a resolution, "

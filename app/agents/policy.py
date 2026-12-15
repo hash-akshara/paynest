@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from app.llm import call_llm, compact
-from app.rag.registry import facts, load_registry, policy
+from app.rag.registry import facts, policy
 from app.rag.store import get_store
 from app.schemas import PolicySelection
 from app.tracing import Span
@@ -84,15 +84,11 @@ def run(span: Span, text: str, category: str, txns: list[dict], restrict_categor
                   for h in hits))
     sel = call_llm(span, SYSTEM, prompt, PolicySelection, lambda: _offline_select(hits, store.min_score, query))
     pid = sel.relevant_policy_id
-    if pid and pid not in load_registry():
-        pid = None
     top_score = max((h["score"] for h in hits), default=0.0)
-    pid_score = max((h["score"] for h in hits if h["policy_id"] == pid), default=0.0) if pid else 0.0
-    if pid and pid_score < store.min_score * 0.5:
+    if pid and top_score < store.min_score * 0.5:
         pid = None  # guardrail: never accept a policy the retriever barely matched
     by_id = {h["chunk_id"]: h for h in hits}
-    chunks = ([by_id[c] for c in sel.cited_chunk_ids if c in by_id and by_id[c]["policy_id"] == pid]
-              or [h for h in hits if h["policy_id"] == pid][:3]) if pid else []
+    chunks = [by_id[c] for c in sel.cited_chunk_ids if c in by_id] or [h for h in hits if h["policy_id"] == pid][:3]
     result = {
         "policy_id": pid, "chunks": chunks if pid else [], "candidates": hits,
         "policy_meta": ({k: policy(pid)[k] for k in ("policy_id", "title", "version", "effective_date", "categories")}

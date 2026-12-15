@@ -78,8 +78,7 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
         if t["status"] == "PENDING":
             return r("WAIT_PENDING", "Transaction is still pending.")
         if not t["debited"]:
-            return r("INFO_PROVIDED", f"Failure code {t['failure_code']} means the customer was not debited.",
-                     info_kind="not_debited")
+            return r("INFO_PROVIDED", f"Failure code {t['failure_code']} means the customer was not debited.")
         if t["reversed_at"]:
             return r("ALREADY_REVERSED", f"Reversed on {t['reversed_at'][:10]}.")
         tat = F["reversal_tat_days"].get(t["rail"], 5)
@@ -93,26 +92,15 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
     if policy_id == "P10":
         if not t:
             return r("REQUEST_MORE_INFO", "No transaction found.")
-        if t["rail"] == "WALLET":
-            return r("INFO_PROVIDED", "Wallet transactions are excluded from delay compensation under policy P10.",
-                     info_kind="wallet_excluded")
-        if t["status"] == "SUCCESS":
-            return r("TXN_SUCCESSFUL", "Transaction status is SUCCESS; delay compensation applies only to failed debits.")
-        if t["status"] == "PENDING":
-            return r("WAIT_PENDING", "Transaction is still pending.")
-        if not t["debited"]:
-            return r("INFO_PROVIDED", f"Failure code {t['failure_code']} means the customer was not debited.",
-                     info_kind="not_debited")
         tat = facts("P01")["reversal_tat_days"].get(t["rail"], 5)
         took = t.get("reversal_took_days", t["age_days"])
         delay = took - tat
         if delay <= 0:
-            return r("INFO_PROVIDED", f"Reversal within TAT (took {took} day(s), TAT {tat}); no compensation due.",
-                     info_kind="within_tat")
+            return r("INFO_PROVIDED", f"Reversal within TAT (took {took} day(s), TAT {tat}); no compensation due.")
         comp = delay * F.get("compensation_per_day_inr", 100)
         if not t["reversed_at"]:
             return r("INITIATE_REVERSAL", f"Not yet reversed, {delay} day(s) past TAT.", amount=t["amount_inr"],
-                     compensation_inr=comp, delay_days=delay)
+                     compensation_inr=comp)
         return r("PAY_COMPENSATION", f"Reversal took {took} day(s) vs TAT {tat}: {delay} day(s) x ₹100.", amount=comp,
                  delay_days=delay)
     if policy_id == "P02":
@@ -126,8 +114,6 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
             return r("REFUND_IN_PROGRESS", f"Refund initiated {d} day(s) ago; {t['rail']} credit timeline {limit} days.")
         return r("REFUND_TRACE_RAISED", f"Refund initiated {d} day(s) ago, beyond {limit}-day timeline.")
     if policy_id == "P03":
-        if not txns:
-            return r("REQUEST_MORE_INFO", "No matching transactions found for this customer.")
         groups = duplicate_groups(txns)
         if groups:
             g = groups[0]
@@ -137,10 +123,6 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
     if policy_id == "P04":
         if not t:
             return r("REQUEST_MORE_INFO", "No transaction found.")
-        if t["status"] == "PENDING":
-            return r("WAIT_PENDING", "Transaction is still pending.")
-        if t["status"] != "SUCCESS":
-            return decide("P01", txns, now)
         win = F["dispute_window_days"].get(t["rail"], 30)
         if t["age_days"] <= win:
             return r("RAISE_DISPUTE", f"{t['age_days']} days old, within {t['rail']} window of {win} days.",
@@ -162,19 +144,13 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
             return r("WAIT_PENDING", f"Pending {t['age_hours']}h, within {h}h.")
         return r("ESCALATE", f"Pending {t['age_hours']}h, beyond {h}h; needs ops status check.")
     if policy_id == "P09":
-        if not t:
-            return r("REQUEST_MORE_INFO", "No matching transaction found.")
         return r("RAISE_BENEFICIARY_REQUEST", "Authorised transfer; recovery request to beneficiary bank.",
-                 amount=t["amount_inr"])
+                 amount=t["amount_inr"] if t else None)
     if policy_id == "P12":
         return r("DATA_ACCESS_DENIED", "Request concerns another customer's data.")
     if policy_id == "P14":
         if not t:
             return r("REQUEST_MORE_INFO", "No transaction found.")
-        if t["status"] == "PENDING":
-            return r("WAIT_PENDING", "Bill payment is still pending.")
-        if t["status"] == "FAILED":
-            return decide("P01", txns, now)
         d = F.get("biller_confirmation_days", 3)
         if t["age_days"] <= d:
             return r("WAIT_FOR_BILLER_CONFIRMATION", f"{t['age_days']} day(s) since payment, within {d} days.")
@@ -182,13 +158,6 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
     if policy_id == "P15":
         if not t:
             return r("REQUEST_MORE_INFO", "No transaction found.")
-        if t["status"] == "PENDING":
-            return r("WAIT_PENDING", "Wallet top-up is still pending.")
-        if t["status"] == "SUCCESS":
-            return r("TXN_SUCCESSFUL", "Wallet top-up succeeded on our side.")
-        if not t["debited"]:
-            return r("INFO_PROVIDED", f"Failure code {t['failure_code']} means the customer was not debited.",
-                     info_kind="not_debited")
         if t["reversed_at"]:
             return r("ALREADY_REVERSED", f"Reversed on {t['reversed_at'][:10]}.")
         d = F.get("topup_reversal_days", 5)
@@ -196,16 +165,10 @@ def decide(policy_id: str | None, txns: list[dict], now: datetime | None = None)
             return r("WAIT_FOR_AUTO_REVERSAL", f"Top-up {t['age_days']} day(s) old, auto-reversal within {d} days.")
         return r("INITIATE_REVERSAL", f"Top-up {t['age_days']} days old, not reversed.", amount=t["amount_inr"])
     if policy_id == "P16":
-        return r("INFO_PROVIDED", "3.5% forex markup + 18% GST on markup.", info_kind="forex")
+        return r("INFO_PROVIDED", "3.5% forex markup + 18% GST on markup.")
     if policy_id == "P17":
         if not t:
             return r("REQUEST_MORE_INFO", "No transaction found.")
-        if t["status"] == "PENDING":
-            return r("WAIT_PENDING", "Transaction is still pending.")
-        if t["status"] == "FAILED":
-            return decide("P01", txns, now)
-        if t.get("cashback_status") == "CREDITED":
-            return r("INFO_PROVIDED", "Cashback has already been credited.", info_kind="cashback_credited")
         d = F.get("cashback_credit_days", 3)
         if t["age_days"] <= d:
             return r("WAIT_FOR_CASHBACK", f"{t['age_days']} day(s) since payment, within {d} days.")

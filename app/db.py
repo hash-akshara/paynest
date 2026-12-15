@@ -29,9 +29,8 @@ def core_db():
 @contextmanager
 def ops_db():
     OPS_DB.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(OPS_DB, timeout=30.0)
+    con = sqlite3.connect(OPS_DB)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout=5000")
     try:
         yield con
         con.commit()
@@ -41,7 +40,6 @@ def ops_db():
 
 def init_ops_db() -> None:
     with ops_db() as con:
-        con.execute("PRAGMA journal_mode=WAL")
         con.executescript("""
         CREATE TABLE IF NOT EXISTS traces (
             trace_id TEXT PRIMARY KEY, run_tag TEXT, ticket_id TEXT, user_id TEXT, created_at TEXT,
