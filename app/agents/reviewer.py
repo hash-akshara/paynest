@@ -20,7 +20,7 @@ transaction facts and the policy text. Reject (approved=false) if: the decision 
 any amount/date/status in the reply contradicts the facts, the reply promises something the policy does not
 allow, it asks for OTP/PIN/CVV, or it reveals data about anyone other than the customer. List concrete issues."""
 
-AMOUNT = re.compile(r"₹\s?([\d,]+(?:\.\d+)?)")
+AMOUNT = re.compile(r"(?:₹|\b(?:rs\.?|inr))\s*([\d,]+(?:\.\d+)?)", re.I)
 UNSAFE = [r"\b(share|send|tell)\b.{0,30}\b(otp|pin|cvv|password)\b"]
 INTERNAL_ONLY = {"P11", "P13", "P19"}
 
@@ -57,8 +57,6 @@ def deterministic_checks(category: str, draft: ResolverOutput, txns: list[dict],
                           f"draft says {draft.decision}.")
             hints["suggested_decision"] = expected["decision"]
     allowed = _policy_amounts() | {round(t["amount_inr"], 2) for t in txns}
-    if draft.amount_inr is not None:
-        allowed.add(round(draft.amount_inr, 2))
     exp = decide(pid, txns) if pid else None
     if exp:
         for v in (exp["amount_inr"], exp["details"].get("compensation_inr")):

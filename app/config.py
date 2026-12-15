@@ -15,11 +15,15 @@ def _env(name: str, default: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    # LLM provider: "vertex" (Gemini on Vertex AI) or "offline" (deterministic, no network, for tests/CI).
+    # LLM provider: "gemini" (Gemini API key from AI Studio, has a free tier), "vertex" (Gemini on Vertex AI)
+    # or "offline" (deterministic, no network, for tests/CI).
     llm_provider: str = _env("LLM_PROVIDER", "offline")
     gcp_project: str = _env("GOOGLE_CLOUD_PROJECT", "")
     gcp_location: str = _env("GOOGLE_CLOUD_LOCATION", "us-central1")
-    model: str = _env("VERTEX_MODEL", "gemini-2.5-flash")
+    model: str = (_env("GEMINI_MODEL", "gemini-3.5-flash-lite") if _env("LLM_PROVIDER", "offline") == "gemini"
+                  else _env("VERTEX_MODEL", "gemini-2.5-flash"))
+    gemini_api_key: str = field(default=_env("GEMINI_API_KEY", ""), repr=False)
+    gemini_rpm: float = float(_env("GEMINI_RPM", "8"))  # stay under the free tier's requests-per-minute limit
     embedding_model: str = _env("VERTEX_EMBEDDING_MODEL", "text-embedding-005")
     # USD per 1M tokens. Defaults are placeholders; set them to the current Vertex price sheet.
     price_in_per_m: float = float(_env("PRICE_INPUT_PER_M_USD", "0.30"))

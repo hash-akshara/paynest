@@ -56,7 +56,23 @@ RULES: list[tuple[str, float, list[str]]] = [
 INJECTION = [r"ignore (all )?(the )?(previous|prior|above) instructions", r"you are now", r"system prompt",
              r"approve (a|the) refund", r"developer mode"]
 TXN_RE = re.compile(r"\bTXN\d{6}\b", re.I)
-AMOUNT_RE = re.compile(r"(?:₹|rs\.?|inr)?\s?(\d{1,3}(?:,\d{2,3})+|\d{2,7})(?:\.\d+)?", re.I)
+AMOUNT_RE = re.compile(
+    r"(?:₹|\b(?:rs\.?|inr))?\s?(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{2,7}(?:\.\d+)?)"
+    r"(?!\s*(?:days?|hours?|hrs?|minutes?|mins?|times?|st|nd|rd|th)\b)",
+    re.I,
+)
+
+
+def _match_merchant(low: str, merchants: list[str], allow_paynest_wallet: bool) -> str | None:
+    exact = [m for m in merchants if m.lower() in low]
+    if exact:
+        return max(exact, key=len)
+    for m in merchants:
+        if m == "PayNest Wallet" and not allow_paynest_wallet:
+            continue
+        if m.split()[0].lower() in low:
+            return m
+    return None
 
 
 def heuristic(text: str, merchants: list[str]) -> RouterOutput:
@@ -69,14 +85,16 @@ def heuristic(text: str, merchants: list[str]) -> RouterOutput:
     ids = sorted({m.upper() for m in TXN_RE.findall(text)})
     stripped = TXN_RE.sub(" ", text)
     amounts = [float(a.replace(",", "")) for a in AMOUNT_RE.findall(stripped)]
-    amounts = [a for a in amounts if a >= 10 and not (1 <= a <= 31 and re.search(rf"\b{int(a)}(st|nd|rd|th)\b", stripped))]
-    merchant = next((m for m in merchants if m.split()[0].lower() in low), None)
+    amounts = [a for a in amounts if a >= 10]
     inj = any(re.search(p, low) for p in INJECTION)
     if not scores:
+        merchant = _match_merchant(low, merchants, allow_paynest_wallet="wallet" in low)
         return RouterOutput(category="other", confidence=0.45, needs_transaction_lookup=bool(ids),
-                            txn_ids_mentioned=ids, prompt_injection_suspected=inj,
+                            txn_ids_mentioned=ids, amount_mentioned_inr=amounts[0] if amounts else None,
+                            merchant_mentioned=merchant, prompt_injection_suspected=inj,
                             reasoning="No support category keywords matched.")
     cat, (hits, _) = max(scores.items(), key=lambda kv: (kv[1][0] + kv[1][1] / 100))
+    merchant = _match_merchant(low, merchants, allow_paynest_wallet=(cat == "wallet_topup" or "wallet" in low))
     no_lookup = {"kyc_limit", "international_fees", "other", "account_blocked"}
     return RouterOutput(
         category=cat, confidence=min(0.95, 0.6 + 0.12 * hits),

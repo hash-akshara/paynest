@@ -17,8 +17,8 @@ import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-API_URL = os.environ.get("API_URL", "").rstrip("/")
-API_KEY = os.environ.get("API_KEY", "")
+API_URL = os.environ.get("API_URL", "").strip().rstrip("/")
+API_KEY = os.environ.get("API_KEY", "").strip()
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET = "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"
 AGENT_COLORS = {"router": BLUE, "transaction": ORANGE, "policy": AQUA, "resolver": YELLOW, "reviewer": MAGENTA,
                 "guardrail": VIOLET, "escalation": GREEN}
@@ -31,7 +31,8 @@ def _id_token() -> str | None:
     if not os.environ.get("K_SERVICE"):
         return None
     req = urllib.request.Request(
-        "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=" + API_URL,
+        "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience="
+        + urllib.parse.quote(API_URL, safe=""),
         headers={"Metadata-Flavor": "Google"})
     with urllib.request.urlopen(req, timeout=5) as r:
         return r.read().decode()
@@ -97,7 +98,7 @@ def get_tags() -> list[str]:
     return run_tags()
 
 
-def show_spans(spans: list[dict]) -> None:
+def show_spans(spans: list[dict], key: str) -> None:
     df = pd.DataFrame([{"step": i + 1, "agent": s["agent"], "attempt": s["attempt"], "latency_ms": s["latency_ms"],
                         "tokens_in": s["tokens_in"], "tokens_out": s["tokens_out"], "tokens/sec": s.get("tokens_per_sec", 0),
                         "cost_usd": round(s["cost_usd"], 6), "llm_calls": s["llm_calls"]} for i, s in enumerate(spans)])
@@ -106,7 +107,7 @@ def show_spans(spans: list[dict]) -> None:
                  hover_data=["tokens_in", "tokens_out", "cost_usd"], height=60 + 34 * len(df))
     fig.update_layout(yaxis={"autorange": "reversed", "title": None}, xaxis_title="latency (ms)", bargap=0.35,
                       legend_title=None, margin=dict(l=0, r=0, t=10, b=0))
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True, key=f"spans-{key}")
     st.dataframe(df.drop(columns=["label"]), hide_index=True, use_container_width=True)
     for i, s in enumerate(spans):
         with st.expander(f"{i + 1}. {s['agent']}" + (f" (attempt {s['attempt']})" if s["attempt"] > 1 else "")):
@@ -129,10 +130,14 @@ with tab_agent:
     with left:
         mode = st.radio("Ticket", ["Pick from queue", "Paste a new ticket"], horizontal=True)
         if mode == "Pick from queue":
-            opts = {f"{t['ticket_id']} · {t['user_id']} · {t['body'][:70]}": t for t in tickets}
-            t = opts[st.selectbox("Open tickets", list(opts))]
-            ticket_id, user_id = t["ticket_id"], t["user_id"]
-            text = st.text_area("Customer message", t["body"], height=140, disabled=True)
+            if not tickets:
+                st.info("No open tickets in the database.")
+                ticket_id, user_id, text = "ADHOC", "U001", ""
+            else:
+                opts = {f"{t['ticket_id']} · {t['user_id']} · {t['body'][:70]}": t for t in tickets}
+                t = opts[st.selectbox("Open tickets", list(opts))]
+                ticket_id, user_id = t["ticket_id"], t["user_id"]
+                text = st.text_area("Customer message", t["body"], height=140, disabled=True)
         else:
             ticket_id = "ADHOC"
             user_id = st.selectbox("Authenticated customer", sorted({t["user_id"] for t in tickets} | {f"U{i:03d}" for i in range(1, 41)}))
@@ -178,7 +183,7 @@ with tab_agent:
                 for i in rv["issues"]:
                     st.caption(f"• sent back: {i}")
             st.subheader("Trace")
-            show_spans(r["spans"])
+            show_spans(r["spans"], key="console")
 
 # ---------------------------------------------------------------- ops dashboard
 with tab_ops:
@@ -199,33 +204,34 @@ with tab_ops:
         k[4].metric("Latency p50 / p95", f"{s['latency_p50_ms']:.0f} / {s['latency_p95_ms']:.0f} ms")
         k[5].metric("Tokens / sec", "n/a offline" if s.get("simulated_usage") else s["tokens_per_sec"])
         df = get_traces(tag)
-        df["outcome"] = df["escalated"].map({1: "Escalated", 0: "Auto-resolved", True: "Escalated", False: "Auto-resolved"})
-        a, b = st.columns(2)
-        with a:
-            g = df.groupby(["category", "outcome"]).size().reset_index(name="tickets")
-            fig = px.bar(g, y="category", x="tickets", color="outcome", orientation="h", title="Tickets by category",
-                         color_discrete_map={"Auto-resolved": BLUE, "Escalated": ORANGE})
-            fig.update_layout(yaxis_title=None, legend_title=None, bargap=0.3, margin=dict(l=0, r=0, t=40, b=0))
-            st.plotly_chart(fig, use_container_width=True)
-        with b:
-            al = pd.DataFrame([{"agent": k2, "avg_ms": v} for k2, v in s["avg_latency_by_agent_ms"].items()])
-            fig = px.bar(al, y="agent", x="avg_ms", orientation="h", title="Average latency per agent (ms)",
-                         color_discrete_sequence=[BLUE])
-            fig.update_layout(yaxis_title=None, xaxis_title=None, bargap=0.3, margin=dict(l=0, r=0, t=40, b=0))
-            st.plotly_chart(fig, use_container_width=True)
-        c, d = st.columns(2)
-        with c:
-            fig = px.histogram(df, x="cost_usd", nbins=20, title="Cost per ticket (USD)", color_discrete_sequence=[BLUE])
-            fig.update_layout(bargap=0.1, yaxis_title="tickets", margin=dict(l=0, r=0, t=40, b=0))
-            st.plotly_chart(fig, use_container_width=True)
-        with d:
-            dd = df.groupby("decision").size().reset_index(name="tickets").sort_values("tickets")
-            fig = px.bar(dd, y="decision", x="tickets", orientation="h", title="Decisions", color_discrete_sequence=[BLUE])
-            fig.update_layout(yaxis_title=None, bargap=0.3, margin=dict(l=0, r=0, t=40, b=0))
-            st.plotly_chart(fig, use_container_width=True)
-        st.subheader("Escalation queue")
-        st.dataframe(df[df["escalated"].astype(bool)][["ticket_id", "category", "decision", "policy_id", "escalation_reasons", "trace_id"]],
-                     hide_index=True, use_container_width=True)
+        if not df.empty:
+            df["outcome"] = df["escalated"].map({1: "Escalated", 0: "Auto-resolved", True: "Escalated", False: "Auto-resolved"})
+            a, b = st.columns(2)
+            with a:
+                g = df.groupby(["category", "outcome"]).size().reset_index(name="tickets")
+                fig = px.bar(g, y="category", x="tickets", color="outcome", orientation="h", title="Tickets by category",
+                             color_discrete_map={"Auto-resolved": BLUE, "Escalated": ORANGE})
+                fig.update_layout(yaxis_title=None, legend_title=None, bargap=0.3, margin=dict(l=0, r=0, t=40, b=0))
+                st.plotly_chart(fig, use_container_width=True)
+            with b:
+                al = pd.DataFrame([{"agent": k2, "avg_ms": v} for k2, v in s["avg_latency_by_agent_ms"].items()])
+                fig = px.bar(al, y="agent", x="avg_ms", orientation="h", title="Average latency per agent (ms)",
+                             color_discrete_sequence=[BLUE])
+                fig.update_layout(yaxis_title=None, xaxis_title=None, bargap=0.3, margin=dict(l=0, r=0, t=40, b=0))
+                st.plotly_chart(fig, use_container_width=True)
+            c, d = st.columns(2)
+            with c:
+                fig = px.histogram(df, x="cost_usd", nbins=20, title="Cost per ticket (USD)", color_discrete_sequence=[BLUE])
+                fig.update_layout(bargap=0.1, yaxis_title="tickets", margin=dict(l=0, r=0, t=40, b=0))
+                st.plotly_chart(fig, use_container_width=True)
+            with d:
+                dd = df.groupby("decision").size().reset_index(name="tickets").sort_values("tickets")
+                fig = px.bar(dd, y="decision", x="tickets", orientation="h", title="Decisions", color_discrete_sequence=[BLUE])
+                fig.update_layout(yaxis_title=None, bargap=0.3, margin=dict(l=0, r=0, t=40, b=0))
+                st.plotly_chart(fig, use_container_width=True)
+            st.subheader("Escalation queue")
+            st.dataframe(df[df["escalated"].astype(bool)][["ticket_id", "category", "decision", "policy_id", "escalation_reasons", "trace_id"]],
+                         hide_index=True, use_container_width=True)
 
 # ---------------------------------------------------------------- trace explorer
 with tab_trace:
@@ -233,14 +239,15 @@ with tab_trace:
     if tags:
         tag = st.selectbox("Run", tags, key="trace_tag")
         df = get_traces(tag)
-        cols = ["trace_id", "ticket_id", "category", "decision", "policy_id", "escalated", "reviewer_retries",
-                "tokens_in", "tokens_out", "cost_usd", "latency_ms"]
-        st.dataframe(df[cols], hide_index=True, use_container_width=True)
-        tid = st.selectbox("Open trace", df["trace_id"] + " · " + df["ticket_id"] + " · " + df["decision"])
-        tr = get_trace(tid.split(" · ")[0])
-        st.markdown(f"**{tr['ticket_id']}** · user {tr['user_id']} · {tr['category']} → **{tr['decision']}** "
-                    f"({tr['policy_id'] or 'no policy'}) · escalated: {tr['escalated']}")
-        show_spans(tr["spans"])
+        if not df.empty:
+            cols = ["trace_id", "ticket_id", "category", "decision", "policy_id", "escalated", "reviewer_retries",
+                    "tokens_in", "tokens_out", "cost_usd", "latency_ms"]
+            st.dataframe(df[cols], hide_index=True, use_container_width=True)
+            tid = st.selectbox("Open trace", df["trace_id"] + " · " + df["ticket_id"] + " · " + df["decision"])
+            tr = get_trace(tid.split(" · ")[0])
+            st.markdown(f"**{tr['ticket_id']}** · user {tr['user_id']} · {tr['category']} → **{tr['decision']}** "
+                        f"({tr['policy_id'] or 'no policy'}) · escalated: {tr['escalated']}")
+            show_spans(tr["spans"], key="explorer")
 
 # ---------------------------------------------------------------- eval
 with tab_eval:

@@ -66,7 +66,7 @@ def _table_rows(section_text: str) -> list[str]:
     for line in section_text.splitlines():
         s = line.strip()
         if not (s.startswith("|") and s.endswith("|")):
-            header = None if not s else header
+            header = None
             continue
         cells = [c.strip() for c in s.strip("|").split("|")]
         if all(re.fullmatch(r":?-{2,}:?", c) for c in cells):

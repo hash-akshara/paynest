@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import pickle
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -46,6 +47,8 @@ class VertexEmbedder:
 
     def __init__(self) -> None:
         from google import genai
+        if not settings.gcp_project:
+            raise RuntimeError("GOOGLE_CLOUD_PROJECT is not set")
         self.client = genai.Client(vertexai=True, project=settings.gcp_project, location=settings.gcp_location)
 
     def fit(self, texts: list[str]) -> None:
@@ -115,26 +118,30 @@ def build_index(index_dir: Path | None = None) -> VectorStore:
 
 
 _store: VectorStore | None = None
+_store_lock = threading.Lock()
 
 
 def get_store() -> VectorStore:
     global _store
     if _store is not None:
         return _store
-    d = Path(settings.index_dir)
-    name = "vertex" if settings.llm_provider == "vertex" else "local-tfidf"
-    vp, cp = d / f"vectors_{name}.npy", d / f"chunks_{name}.json"
-    if vp.exists() and cp.exists():
-        if name == "local-tfidf":
-            emb = LocalEmbedder()
-            with open(d / "local_embedder.pkl", "rb") as f:
-                emb.vec = pickle.load(f)
+    with _store_lock:
+        if _store is not None:
+            return _store
+        d = Path(settings.index_dir)
+        name = "vertex" if settings.llm_provider == "vertex" else "local-tfidf"
+        vp, cp = d / f"vectors_{name}.npy", d / f"chunks_{name}.json"
+        if vp.exists() and cp.exists():
+            if name == "local-tfidf":
+                emb = LocalEmbedder()
+                with open(d / "local_embedder.pkl", "rb") as f:
+                    emb.vec = pickle.load(f)
+            else:
+                emb = VertexEmbedder()
+            _store = VectorStore(emb, json.loads(cp.read_text()), np.load(vp))
         else:
-            emb = VertexEmbedder()
-        _store = VectorStore(emb, json.loads(cp.read_text()), np.load(vp))
-    else:
-        _store = build_index(d)
-    return _store
+            _store = build_index(d)
+        return _store
 
 
 if __name__ == "__main__":

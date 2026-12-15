@@ -10,6 +10,7 @@ Set API_KEY to require an `X-API-Key` header (the Streamlit UI sends it).
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 
@@ -22,11 +23,11 @@ from app.metrics import summary
 from app.orchestrator import handle_ticket
 
 app = FastAPI(title="PayNest Support Agents", version="1.0")
-API_KEY = os.environ.get("API_KEY", "")
+API_KEY = os.environ.get("API_KEY", "").strip()
 
 
 def auth(x_api_key: str | None = Header(default=None)) -> None:
-    if API_KEY and x_api_key != API_KEY:
+    if API_KEY and not hmac.compare_digest(x_api_key or "", API_KEY):
         raise HTTPException(status_code=401, detail="invalid API key")
 
 

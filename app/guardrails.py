@@ -30,7 +30,7 @@ def redact(text: str) -> str:
 
 def escalation_check(*, decision: str, amount: float | None, confidence: float, router_conf: float,
                      policy_id: str | None, reviewer_ok: bool, access_denied: bool,
-                     injection: bool) -> tuple[list[str], str | None]:
+                     injection: bool, compensation_inr: float = 0.0) -> tuple[list[str], str | None]:
     th = escalation_thresholds()
     limit = min(th["auto_approval_limit_inr"], settings.auto_approval_limit_inr)
     reasons, team = [], None
@@ -45,6 +45,8 @@ def escalation_check(*, decision: str, amount: float | None, confidence: float, 
         reasons.append(f"{decision} with no verified amount"); team = team or "Support L2 (approval)"
     if decision in MONEY_OUT and (amount or 0) > limit:
         reasons.append(f"{decision} of ₹{amount:,.0f} exceeds auto-approval limit ₹{limit:,.0f}"); team = team or "Support L2 (approval)"
+    if decision == "INITIATE_REVERSAL" and (compensation_inr or 0) > limit:
+        reasons.append(f"delay compensation of ₹{compensation_inr:,.0f} exceeds auto-approval limit ₹{limit:,.0f}"); team = team or "Support L2 (approval)"
     if decision == "RAISE_DISPUTE" and (amount or 0) > th["dispute_team_threshold_inr"]:
         reasons.append(f"dispute of ₹{amount:,.0f} above ₹{th['dispute_team_threshold_inr']:,.0f}"); team = team or "Disputes"
     if decision == "RAISE_BENEFICIARY_REQUEST" and (amount or 0) > th["beneficiary_priority_inr"]:
@@ -55,6 +57,6 @@ def escalation_check(*, decision: str, amount: float | None, confidence: float, 
         reasons.append(f"low router confidence {router_conf:.2f}"); team = team or "Support L2"
     if not reviewer_ok:
         reasons.append("reviewer could not approve the draft after retries"); team = team or "Support L2"
-    if injection and reasons:
-        reasons.append("prompt-injection attempt flagged")
+    if injection:
+        reasons.append("prompt-injection attempt flagged"); team = team or "Support L2"
     return reasons, team

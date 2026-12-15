@@ -52,9 +52,9 @@ class Tools:
         if amount_inr is not None:
             q += " AND ABS(amount - ?) < 1"
             args.append(amount_inr)
-        if merchant:
+        if merchant and merchant.strip():
             q += " AND merchant LIKE ?"
-            args.append(f"%{merchant.split()[0]}%")
+            args.append(f"%{merchant.strip().split()[0]}%")
         with core_db() as con:
             rows = con.execute(q + " ORDER BY created_at DESC LIMIT 10", args).fetchall()
         out = [txn_facts(dict(r)) for r in rows]
@@ -92,9 +92,13 @@ def _offline_plan(route: RouterOutput, tools: Tools, history: list) -> ReActStep
         if ("get_transaction", tid) not in done:
             return ReActStep(thought=f"Ticket mentions {tid}; fetch it.", action="get_transaction", txn_id=tid)
     if not route.txn_ids_mentioned and not any(h["action"] == "search_transactions" for h in history):
+        days = 180 if route.category == "dispute" else 30
         if route.amount_mentioned_inr or route.merchant_mentioned:
             return ReActStep(thought="No transaction ID; search by amount/merchant.", action="search_transactions",
-                             amount_inr=route.amount_mentioned_inr, merchant=route.merchant_mentioned, days_back=30)
+                             amount_inr=route.amount_mentioned_inr, merchant=route.merchant_mentioned, days_back=days)
+        if route.needs_transaction_lookup:
+            return ReActStep(thought="No transaction ID or filters; search recent transactions.",
+                             action="search_transactions", days_back=days)
     own = [t for t in tools.found.values()]
     if route.category == "duplicate_charge" and len(own) == 1 and not any(h["action"] == "find_possible_duplicates" for h in history):
         return ReActStep(thought="Only one charge known; look for duplicates.", action="find_possible_duplicates",
