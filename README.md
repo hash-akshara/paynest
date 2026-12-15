@@ -189,3 +189,4 @@ ui/             streamlit_app.py
 deploy/         deploy.sh
 tests/          test_pipeline.py
 ```
+**[Open the live demo](YOUR-LINK)** (runs in offline mode with synthetic data, no API key needed)
