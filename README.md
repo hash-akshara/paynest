@@ -1,5 +1,7 @@
 # PayNest Support Agents
 
+**[Open the live demo](https://paynest-dybi7pfm3tuee5c72nxlqs.streamlit.app/)** (runs in offline mode with synthetic data, no API key needed)
+
 A multi-agent system that handles payment support tickets such as *"money deducted but payment failed"*. It
 looks up the transaction, finds the policy that applies, drafts a decision and a reply with citations, and
 sends a human only the cases it should not decide on its own.
@@ -189,4 +191,4 @@ ui/             streamlit_app.py
 deploy/         deploy.sh
 tests/          test_pipeline.py
 ```
-**[Open the live demo](YOUR-LINK)** (runs in offline mode with synthetic data, no API key needed)
+
